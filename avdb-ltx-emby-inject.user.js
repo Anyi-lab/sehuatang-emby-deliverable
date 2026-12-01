@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         AVdb + Jasna-LTX → Emby 一键入库（二合一）
 // @namespace    yg.emby.deliverable
-// @version      1.9.1
+// @version      1.9.2
 // @updateURL    https://gh-proxy.com/https://raw.githubusercontent.com/Anyi-lab/sehuatang-emby-deliverable/main/avdb-ltx-emby-inject.user.js
 // @downloadURL  https://gh-proxy.com/https://raw.githubusercontent.com/Anyi-lab/sehuatang-emby-deliverable/main/avdb-ltx-emby-inject.user.js
 // @description  一份脚本管两个站：AVdb(localhost:8200) 卡片/磁力详情页注入「→ Emby」按钮；Jasna-LTX(ltxlib.dpdns.org) 右下角面板按番号一键入库。AVdb/LTX 单条走 /api/import(带 thread_id+title+thread_url 保住帖子上下文)，批量框走 /api/import/batch，共用 import_api(5081) 的「推115 → 落地 → 刮削 → strm → Emby」链路。不依赖任何站方脚本，不需要网页登录 115。
@@ -304,13 +304,13 @@
     .ltxe-foot { display:flex; gap:6px; align-items:center; margin-top:8px; }
     .ltxe-empty { padding:14px; text-align:center; color:#6e7681; font-size:12px; }
     .ltxe-stat { margin-top:6px; font-size:10px; color:#4b5563; line-height:1.4; word-break:break-all; white-space:pre-line; }
-    /* 卡片内按钮: 跟站点那两个按钮同宽同高 */
+    /* 卡片内按钮: 跟站点那两个按钮同宽同高; flex 容器里强制独占一行 */
     .ltxe-cardbtn {
-      display:block; width:100%; margin-top:6px; padding:7px 10px;
+      display:block; width:100%; flex:0 0 100%; margin-top:6px; padding:7px 10px;
       border-radius:8px; border:1px solid rgba(16,185,129,.45);
       background:linear-gradient(135deg,#10b981,#059669); color:#fff;
       font-size:12px; font-weight:600; line-height:1.35; cursor:pointer;
-      text-align:center; box-sizing:border-box;
+      text-align:center; box-sizing:border-box; position:static;
     }
     .ltxe-cardbtn:hover { filter:brightness(1.1); }
     .ltxe-cardbtn:disabled { opacity:.55; cursor:wait; }
@@ -1066,7 +1066,7 @@
       injectDetailButtons();
     }, 1200);
 
-    console.log('[Emby] AVdb 模式已加载 v1.9.0, import_api=' + importApiBase());
+    console.log('[Emby] AVdb 模式已加载 v1.9.2, import_api=' + importApiBase());
   }
 
   // ============================================================
@@ -1678,6 +1678,20 @@
       }, 400);
     }
 
+    // 找「添加到下载」那个整宽按钮当锚点: 它一定在卡片竖排按钮堆里,
+    // 横排的小图标行(下载数/已下载)不是我们要的地方。
+    function findDownloadAnchor(el) {
+      if (/^添加到下载/.test((el.textContent || '').trim())) return el;
+      let p = el.parentElement;
+      for (let i = 0; i < 3 && p; i++, p = p.parentElement) {
+        const btns = p.querySelectorAll('button, [role="button"]');
+        for (const x of btns) {
+          if (/^添加到下载/.test((x.textContent || '').trim())) return x;
+        }
+      }
+      return el;
+    }
+
     function injectCardButtons() {
       const cands = document.querySelectorAll('button, [role="button"]');
       for (const el of cands) {
@@ -1691,10 +1705,12 @@
         const code = codeFromEl(el);
         if (!code) continue;
 
-        const stack = el.parentElement;
-        if (!stack) continue;
-        if (stack.querySelector('.' + CARD_BTN_CLS)) continue;   // 这个卡片已经加过
-        stack.appendChild(makeCardBtn(code));
+        const anchor = findDownloadAnchor(el);
+        if (!anchor || !anchor.parentElement) continue;
+        // 锚点后面已经有我们的按钮就不再加
+        const next = anchor.nextElementSibling;
+        if (next && next.classList && next.classList.contains(CARD_BTN_CLS)) continue;
+        anchor.insertAdjacentElement('afterend', makeCardBtn(code));
       }
     }
 
@@ -1702,7 +1718,7 @@
       if (document.getElementById('ltxe-panel')) return;
       buildPanel();
       injectCardButtons();
-      console.log('[Emby] LTX 模式已加载 v1.9.0, import_api=' + importApiBase());
+      console.log('[Emby] LTX 模式已加载 v1.9.2, import_api=' + importApiBase());
     }
 
     if (document.readyState === 'loading') {
