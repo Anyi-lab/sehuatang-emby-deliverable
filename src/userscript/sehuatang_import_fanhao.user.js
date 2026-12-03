@@ -1,12 +1,12 @@
 // ==UserScript==
 // @name         色花堂一键入库(番号融合版) + 元数据补充
 // @namespace    sehuatang-import-fanhao
-// @version      2.0.3
+// @version      2.0.4
 // @updateURL    https://raw.githubusercontent.com/Anyi-lab/sehuatang-emby-deliverable/main/src/userscript/sehuatang_import_fanhao.user.js
 // @downloadURL  https://raw.githubusercontent.com/Anyi-lab/sehuatang-emby-deliverable/main/src/userscript/sehuatang_import_fanhao.user.js
 // @source       https://github.com/Anyi-lab/sehuatang-emby-deliverable
 // @description  色花堂链接级一键入库(逐条磁力/ed2k)。每条链接手工选择类型: "番号"=影片(推→等→清小文件→strm→MDC刮削→Emby刷新→预热; MDC失败/不完整由油猴📤补充); "非番号"=剧集(推→等→重命名thread_xxx_S01E01..→SmartStrm生成strm→油猴📤补充元数据→Emby刷新+预热, 即使1个视频也是剧集)。左上角磁力导航面板列出全部链接可点击快速滚动定位。v1.6.3: 修复手机版磁力被 <wbr>/<br> 等空元素拆成多段文本节点导致的漏识别(全文本拼接兜底+iframe兜底); v1.7.0: 新增手动输入磁力/ed2k链接入库对话框(导航面板✏️按钮, 支持多条, 提交到当前thread); v1.8.0: 新增元数据补充——提取帖子标题/简介/图片, 由本机浏览器下载图片后上传服务器生成 Emby 海报与简介 (导航面板📤按钮); v1.8.1: 元数据图片抓取优化——只抓静态图片(jpg/png等, 排除gif/webp/svg/ico), 懒加载取真实地址(data-original/data-src), 像素尺寸过滤(太小的表情/图标/头像不抓, 超高清原图不抓); v1.8.2: 描述同步新流程(去MySQL, 剧集文件名 thread_xxx_S01E01, MDC失败/剧集均待油猴补充元数据); v1.8.3: API_BASE 改 http(未配https), 悬浮面板新增📋一键跳转任务监控页按钮; v1.8.4: 手机版图片识别兼容——Discuz 附件真实地址 file/zoomfile 属性、选择器抓不到时全量图片兜底、iframe 内正文跨框架收集、相对路径补全域名; v1.8.7: 简介提取终极兜底——按"含磁力/ed2k 链接的文本节点"定位正文容器(色花堂正文必含下载链接, 不受模板类名影响), 简介提取失败时面板显示具体原因。 v1.9.0: 图片改为用户手工选择(候选图网格点选, 支持动图gif/webp/avif, 最多9张), 已选支持📌海报/↑↓调序/✕移除, 上传保留原图格式(mime)不再强制jpg, 移动端触控优化。 v1.9.1: 候选图排除小尺寸表情/图标(像素<200或未加载时CSS尺寸<100x80), 恢复表情/笑脸区域跳过。 v1.9.2: 标题清洗——去掉发布者/来源前缀标记(自转/115ED2K等, 保留【Omar盘点】类系列名), 去掉体积/配额后缀【1.87G/25P+18V/1配额】, 去掉尾部分区与论坛后缀(- 综合讨论区 - 98堂[原色花堂])。 v1.9.5: 磁力导航面板每条磁力新增📋复制按钮(复制完整干净链接含&dn), 标签优先显示文件名; v1.9.6: 取消正文磁力链接旁"🎬入库"按钮(避免页面出现两个入库), 改为磁力导航面板每条磁力🚀一键入库(点🚀选类型: 番号/非番号); // ==UserScript==; v1.9.10: 磁力规则参考 JAV-FORUM——支持 32位 base32 磁力hash(原仅40位hex), ed2k 要求文件名非空(空文件名ed2k拒绝); v1.11.0: 新增批量入库(导航面板⚡按钮)——一次提交本页全部(或勾选)磁力/ed2k: 按行类型分组调 /api/import/batch(每组超100条自动分批), 支持👁dry-run预览、提交后并发轮询进度、面板关闭后头部保留进度徽章, 不再逐条点🚀逐条等, 顺带修掉面板/弹层内的磁力文本被 collectLinks 误收进导航列表; v1.11.1: 悬浮导航面板默认落位改到画面左上角(标题栏仍可拖动, 拖走后仅本次会话生效); v1.12.0: 面板头部重排为两行(标题行 + 工具条), 工具条四个按钮带文字均分宽, 标题不再被挤成两行、按钮不再顶出边界; 拖动后的落位用 GM 存储记住(刷新/翻页仍在原地, 越界自动收回画面内), 双击标题行复位到左上角; v1.13.0: 导航面板每条链接显示 115 库存徽章 ✅在库/❓不在库/⚠️未校验 (打开帖子页自动反查一次, 服务端缓存+分片, MCP 掉线一律显示"未校验"绝不当成"不在库"); v1.14.0: 库存反查带上帖子上下文(title/thread_id/contexts) —— 裸磁链(无 &dn=)也能从页面文本抠出番号, 不再一片⚠️; 服务端台账新增"番号→已入库"索引, 番号命中的 0 请求直答(MCP 掉线也答得出); 跨条查重防呆: 同一段文本供出≥2 条磁链(合集帖公共标题)则该番号作废, 宁缺勿错; 响应新增 src 字段说明番号来源, 控制台一行交代"115 请求数 + 番号来源分账" 【v1.14.1】库存反查: 当结果靠页面文本判定(或一条都没抠出番号)时, 控制台额外打印送给服务端的页面文本(由近到远), 用来核对抠出的番号是否为真。 【v1.15.0】批量入库面板每行直接显示库存徽章 ✅在库/❓不在库/⚠️未校验(与左上角面板同一套绘制入口, 打开弹窗时自己补查一次), 开弹窗时一眼看清哪条已在库,不用关掉弹窗回面板对照。 【v1.15.1】批量弹窗的「仅未提交」换成「仅未在库」——刚打开面板时 batchTasks 是空的, 旧按钮点下去等于全选(废按钮); 现在按库存结论跳过 ✅在库 的行, 拿不准的一律算未在库; 计数行同时写出「✅在库 N」, 库存还没查回全时标一句「(查库存中…)」。 【v1.15.2】新增「杂项(手动刮)」分类: MDC 刮不到、没有番号、只能靠 📤 手动补元数据的片子(欧美站点未收录/Coser 自拍/FC2 无番号等)统一落到 Emby「杂项」库, 不再因为找不到番号而整条卡住。服务端配套: 补元数据时若 MDC 没产出目录, 自动在 已刮削/杂项/<片商.YY.MM.DD 或 番号>/ 建目录并硬链接 strm, 继续写海报/简介/nfo 并刷新 Emby。此分类不进 MDC 队列, 推送后直接等您点 📤。 【v1.15.3】分类下拉新增「自存」(#self): 想把帖子直接归到 Emby「自存」库时选它。链路全复用现成的 —— 115 落 /sehuatang/自存/thread_x, 本地 strm 落 待看/自存/thread_x, MDC 早已 watch 待看/自存 刮进 已刮削/自存, Emby 库「自存」也已存在, 只多了一个分类 key。【v1.15.4】分类下拉新增「无码」(#uc), 落 Emby「无码」库。
-// @description  【v2.0.0 融合「Discuz 番号提取 v1.2.0」】左上角面板新增 🔢 番号: 在帖子正文里抠番号(自动剥离引用/BBCode, 合并全角·下划线·空格写法, 跨楼层跨分页去重), 每行可把该帖的磁力/ed2k 一键入库(类型+刮削分类照旧), 也可导出「番号 ↔ 链接」对照 CSV; 磁力导航列表的每一条也会显示同帖抠出的番号, 一眼看清哪条资源是什么番号。原番号脚本的独立悬浮球已并入本面板(🖍 高亮、⚙ 规则设置、跨页累计、过滤 #link 均在面板内)。【v2.0.1】整页只有一个番号时, 番号收到标题栏徽章上(可点开面板), 磁力行不再逐行重复 —— 之前 12 条同番号帖子每条都挂一遍"IPZZ-393", 文件名被挤成"磁…"; 面板宽度 336px, 文件名优先拿到空间。【v2.0.2】上一版把番号收进标题栏后, 多番号页的逐行徽章自己又被压成"IPZ…"——改成: 覆盖 ≥60% 链接的"主导番号"放标题栏, 行内只标非主导的那个, 徽章不再可收缩(flex:none)。【v2.0.3】行内徽章只标"这一帖独有"的番号(覆盖 <60% 链接): 每帖都夹带的模板番号(签名档/推荐块里的 IPX-177)不再挂到 12 行上; 正文剔除列表补上 .sign/.ad/.recommend/.relate 等常见广告与签名容器。
+// @description  【v2.0.0 融合「Discuz 番号提取 v1.2.0」】左上角面板新增 🔢 番号: 在帖子正文里抠番号(自动剥离引用/BBCode, 合并全角·下划线·空格写法, 跨楼层跨分页去重), 每行可把该帖的磁力/ed2k 一键入库(类型+刮削分类照旧), 也可导出「番号 ↔ 链接」对照 CSV; 磁力导航列表的每一条也会显示同帖抠出的番号, 一眼看清哪条资源是什么番号。原番号脚本的独立悬浮球已并入本面板(🖍 高亮、⚙ 规则设置、跨页累计、过滤 #link 均在面板内)。【v2.0.1】整页只有一个番号时, 番号收到标题栏徽章上(可点开面板), 磁力行不再逐行重复 —— 之前 12 条同番号帖子每条都挂一遍"IPZZ-393", 文件名被挤成"磁…"; 面板宽度 336px, 文件名优先拿到空间。【v2.0.2】上一版把番号收进标题栏后, 多番号页的逐行徽章自己又被压成"IPZ…"——改成: 覆盖 ≥60% 链接的"主导番号"放标题栏, 行内只标非主导的那个, 徽章不再可收缩(flex:none)。【v2.0.3】行内徽章只标"这一帖独有"的番号(覆盖 <60% 链接): 每帖都夹带的模板番号(签名档/推荐块里的 IPX-177)不再挂到 12 行上; 正文剔除列表补上 .sign/.ad/.recommend/.relate 等常见广告与签名容器。【v2.0.4】标题栏新增 📋 一键复制全部磁链: 本页所有磁力/ed2k 一行一条, 保留 &dn 文件名, 顺序与导航列表一致。
 // @author       QwenPaw
 // @match        *://sehuatang.net/*
 // @match        *://sehuatang.org/*
@@ -1449,6 +1449,7 @@
             '    <span id="sht-nav-count"></span>' +
             '    <button id="sht-nav-code" title="本页帖子抠出的番号(点击打开番号面板)"></button>' +
             '    <span id="sht-nav-badge" title="批量入库进度(点击查看)"></span>' +
+            '    <button id="sht-nav-copyall" title="一键复制本页全部磁链/ed2k（一行一条，保留 &amp;dn 文件名）">📋</button>' +
             '    <button id="sht-nav-fold" title="折叠/展开 (双击标题栏复位到左上角)">—</button>' +
             '  </div>' +
             '  <div id="sht-nav-toolbar">' +
@@ -1501,6 +1502,12 @@
         nav.querySelector('#sht-nav-manual').addEventListener('click', (e) => {
             e.stopPropagation();
             openManualDialog();
+        });
+
+        // 📋 一键复制全部磁链 (v2.0.4): 本页收集到的全部磁力/ed2k, 一行一条
+        nav.querySelector('#sht-nav-copyall').addEventListener('click', (e) => {
+            e.stopPropagation();
+            copyAllLinks();
         });
 
         nav.querySelector('#sht-nav-fold').addEventListener('click', (e) => {
@@ -1844,6 +1851,21 @@
         } else {
             fallback(clean);
         }
+    }
+
+    // ===== 📋 一键复制全部磁链 (v2.0.4) =====
+    // 与逐条复制同一口径: 保留原始完整链接(含 &dn= 文件名), 一行一条, 顺序就是导航列表顺序
+    function allLinksText() {
+        return (items || [])
+            .map(it => String((it && (it.raw || it.norm)) || '').replace(/\s*🎬?\s*入库/g, '').trim())
+            .filter(Boolean)
+            .join('\n');
+    }
+    function copyAllLinks() {
+        const text = allLinksText();
+        if (!text) { toast('本页没收集到磁力/ed2k', true); return; }
+        const n = text.split('\n').length;
+        fhCopyText(text, '已复制 ' + n + ' 条磁力/ed2k 链接');
     }
 
     /* ==================================================================
@@ -2847,6 +2869,11 @@
 #sht-nav-code{flex:none;max-width:104px;padding:0 6px;border:none;border-radius:6px;background:rgba(255,255,255,.2);color:#fff;font-size:11px;font-weight:700;font-family:inherit;letter-spacing:.3px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #sht-nav-code:hover{background:rgba(255,255,255,.38)}
 #sht-nav-code:empty{display:none}
+/* v2.0.4: 标题栏「一键复制全部磁链」按钮 */
+#sht-nav-copyall{margin-left:auto;flex:none;padding:1px 7px;border:none;border-radius:6px;background:rgba(255,255,255,.2);color:#fff;font-size:12px;line-height:1.35;cursor:pointer}
+#sht-nav-copyall:hover{background:rgba(255,255,255,.38)}
+#sht-nav-copyall:active{background:rgba(255,255,255,.5)}
+#sht-nav-fold{margin-left:4px}
 .sht-nav-fh:empty{display:none}
 .sht-pop-sub.multi{white-space:pre-line;max-height:96px;overflow:auto;line-height:1.5}
 mark.sht-fh-mark{background:rgba(80,150,255,.35);color:inherit;border-radius:3px;padding:0 1px}
@@ -2906,6 +2933,7 @@ mark.sht-fh-mark{background:rgba(80,150,255,.35);color:inherit;border-radius:3px
         norm: fhNorm, scanPage: fhScanPage, merge: fhMerge, aggregate: fhAggregate,
         scoped: fhScoped, display: fhDisplay, store: fhLoad, save: fhSave,
         open: fhOpenPanel, scanAndRender: fhScanAndRender, highlight: fhHighlight,
-        copyAll: fhCopyAll, exportCsv: fhExportCsv, pageNo: fhPageNo
+        copyAll: fhCopyAll, exportCsv: fhExportCsv, pageNo: fhPageNo,
+        allLinks: allLinksText, copyAllLinks: copyAllLinks
     };
 })();
