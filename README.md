@@ -46,7 +46,8 @@ sehuatang-emby-deliverable/
 │   └── media-server-adapter.md      # 媒体服务器通用适配方案（Emby/Jellyfin，含扩展指引）
 ├── src/
 │   ├── userscript/
-│   │   └── sehuatang_import.user.js # 油猴脚本（浏览器端，脱敏）
+│   │   ├── sehuatang_import.user.js        # 油猴脚本（浏览器端，脱敏）—— 标准版
+│   │   └── sehuatang_import_fanhao.user.js # 番号融合版（标准版 + Discuz 番号提取，二选一装）
 │   └── server/
 │       ├── import_api.py            # 入库核心 API 服务（5081，脱敏；含 /api/import/lookup 库存反查）
        ├── mcp115.py                # 115 网盘 MCP 客户端（离线下载/列目录/搜索反查，脱敏）
@@ -76,7 +77,10 @@ sehuatang-emby-deliverable/
 ### 3.2 浏览器端
 
 1. 安装油猴（Tampermonkey）插件
-2. 导入 `src/userscript/sehuatang_import.user.js`
+2. 导入 `src/userscript/sehuatang_import.user.js`（标准版）
+   - 想要**番号提取**功能就改装 `src/userscript/sehuatang_import_fanhao.user.js`（番号融合版，二者只需装一个）：
+     面板多一个 `🔢 番号` 按钮 —— 从正文抠番号、跨楼层跨分页排重、`🚀` 按番号整帖入库、导出「番号 ↔ 磁力/ed2k」CSV，
+     磁力导航每一行也会标出同帖抠出的番号
 3. 修改脚本头部 `API_BASE` 为你的服务器地址：`http://<SERVER_IP>:5081`
 4. 打开色花堂任意帖子页 → 左上角出现导航面板 → 点链接类型按钮入库
 
