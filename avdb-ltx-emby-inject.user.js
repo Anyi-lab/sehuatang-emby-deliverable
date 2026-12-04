@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         AVdb + Jasna-LTX → Emby 一键入库（二合一）
 // @namespace    yg.emby.deliverable
-// @version      1.9.6
+// @version      1.9.7
 // @updateURL    https://gh-proxy.com/https://raw.githubusercontent.com/Anyi-lab/sehuatang-emby-deliverable/main/avdb-ltx-emby-inject.user.js
 // @downloadURL  https://gh-proxy.com/https://raw.githubusercontent.com/Anyi-lab/sehuatang-emby-deliverable/main/avdb-ltx-emby-inject.user.js
 // @description  一份脚本管两个站：AVdb(localhost:8200) 卡片/磁力详情页注入「→ Emby」按钮；Jasna-LTX(ltxlib.dpdns.org) 右下角面板按番号一键入库。AVdb/LTX 单条走 /api/import(带 thread_id+title+thread_url 保住帖子上下文)，批量框走 /api/import/batch，共用 import_api(5081) 的「推115 → 落地 → 刮削 → strm → Emby」链路。不依赖任何站方脚本，不需要网页登录 115。
@@ -370,7 +370,47 @@
     const movieMap = new Map();     // movie_id -> movie
     const numberIndex = new Map();  // 番号 -> {source, tid|movie_id}
 
-    // ---------- 拦截页面自身 XHR ----------
+    // ---------- 吸收页面自身的接口响应 ----------
+    // 页面走 XHR(axios 的 xhr adapter), 另外补一层 fetch 兜底: 站点哪天换通道也不至于全空。
+    function cacheMovie(mv) {
+      if (!mv || !mv.id) return;
+      movieMap.set(String(mv.id), mv);
+      const num = String(mv.number || mv.code || '').trim().toUpperCase();
+      if (num) numberIndex.set(num, { source: 'movie', movie_id: String(mv.id) });
+    }
+
+    function absorbPayload(method, url, data) {
+      try {
+        if (method === 'POST' && /\/articles\/search(\?|$)/.test(url)) {
+          const items = (data && data.data && data.data.items) || [];
+          items.forEach((it) => {
+            const tid = it && it.tid;
+            if (tid == null) return;
+            articleMap.set(String(tid), it);
+            if (it.number) numberIndex.set(String(it.number).trim().toUpperCase(), { source: 'article', tid: String(tid) });
+          });
+          if (items.length) console.log('[Emby] cached', items.length, 'articles, total:', articleMap.size);
+        } else if (/\/javdb\//.test(url)) {
+          let movies = null;
+          if (data && data.data && Array.isArray(data.data.movies)) movies = data.data.movies;
+          else if (data && data.data && Array.isArray(data.data.items)) movies = data.data.items;
+          else if (Array.isArray(data && data.data)) movies = data.data;
+          if (movies && movies.length) {
+            movies.forEach(cacheMovie);
+            if (movieMap.size > JAVDB_MOVIE_MAX_RANK_CACHE) {
+              const keys = [...movieMap.keys()].slice(0, movieMap.size - JAVDB_MOVIE_MAX_RANK_CACHE);
+              keys.forEach((k) => {
+                const mv = movieMap.get(k);
+                if (mv && mv.number) numberIndex.delete(String(mv.number).trim().toUpperCase());
+                movieMap.delete(k);
+              });
+            }
+            console.log('[Emby] cached', movies.length, 'javdb movies, total:', movieMap.size);
+          }
+        }
+      } catch (e) { /* ignore */ }
+    }
+
     const origOpen = XMLHttpRequest.prototype.open;
     const origSend = XMLHttpRequest.prototype.send;
     XMLHttpRequest.prototype.open = function (method, url, ...rest) {
@@ -380,46 +420,27 @@
     };
     XMLHttpRequest.prototype.send = function (...args) {
       this.addEventListener('load', function () {
-        try {
-          if (this.__m === 'POST' && /\/articles\/search(\?|$)/.test(this.__u)) {
-            const data = JSON.parse(this.responseText);
-            const items = (data && data.data && data.data.items) || [];
-            items.forEach((it) => {
-              const tid = it && it.tid;
-              if (tid != null) {
-                articleMap.set(String(tid), it);
-                if (it.number) numberIndex.set(String(it.number).trim().toUpperCase(), { source: 'article', tid: String(tid) });
-              }
-            });
-            if (items.length) console.log('[Emby] cached', items.length, 'articles, total:', articleMap.size);
-          } else if (this.__m === 'GET' && /\/javdb\//.test(this.__u)) {
-            const data = JSON.parse(this.responseText);
-            let movies = null;
-            if (data && data.data && Array.isArray(data.data.movies)) movies = data.data.movies;
-            else if (data && data.data && Array.isArray(data.data.items)) movies = data.data.items;
-            else if (Array.isArray(data && data.data)) movies = data.data;
-            if (movies && movies.length) {
-              movies.forEach((mv) => {
-                if (!mv || !mv.id) return;
-                movieMap.set(String(mv.id), mv);
-                const num = String(mv.number || mv.code || '').trim().toUpperCase();
-                if (num) numberIndex.set(num, { source: 'movie', movie_id: String(mv.id) });
-              });
-              if (movieMap.size > JAVDB_MOVIE_MAX_RANK_CACHE) {
-                const keys = [...movieMap.keys()].slice(0, movieMap.size - JAVDB_MOVIE_MAX_RANK_CACHE);
-                keys.forEach((k) => {
-                  const mv = movieMap.get(k);
-                  if (mv && mv.number) numberIndex.delete(String(mv.number).trim().toUpperCase());
-                  movieMap.delete(k);
-                });
-              }
-              console.log('[Emby] cached', movies.length, 'javdb movies, total:', movieMap.size);
-            }
-          }
-        } catch (e) { /* ignore */ }
+        try { absorbPayload(this.__m, this.__u, JSON.parse(this.responseText)); } catch (e) { /* ignore */ }
       });
       return origSend.apply(this, args);
     };
+
+    const origFetch = window.fetch;
+    if (typeof origFetch === 'function') {
+      window.fetch = function (input, init) {
+        const p = origFetch.apply(this, arguments);
+        try {
+          const url = String((input && input.url) || input || '');
+          const method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+          if (/\/articles\/search(\?|$)/.test(url) || /\/javdb\//.test(url)) {
+            p.then((res) => {
+              try { res.clone().json().then((d) => absorbPayload(method, url, d)).catch(() => {}); } catch (e) { /* ignore */ }
+            }).catch(() => {});
+          }
+        } catch (e) { /* ignore */ }
+        return p;
+      };
+    }
 
     // ---------- 工具 ----------
     function tidFromUrl(src) {
@@ -437,6 +458,50 @@
       if (tok) headers['Authorization'] = 'Bearer ' + tok;
       if (opts && opts.body) headers['Content-Type'] = 'application/json';
       return fetch(url, Object.assign({ credentials: 'include' }, opts, { headers }));
+    }
+
+    function postJson(url, body) {
+      return authFetch(url, { method: 'POST', body: JSON.stringify(body) }).then((r) => r.json());
+    }
+
+    function cardTitleOf(card) {
+      return String((card && card.textContent) || '').replace(/\s+/g, ' ').trim().slice(0, 160);
+    }
+
+    // ---------- 按需补取 ----------
+    // 卡片来自页面已经渲染好的数据, 而我们的 articleMap 只靠拦截页面自身的 /articles/search 喂。
+    // 只要那次请求没被打到(XHR 通道变了 / 首屏走缓存没发请求 / 点得比响应早), 点按钮就会扑空。
+    // 所以扑空时自己补一次: 先用卡片上的番号精确查(search_mode=number), 再退到按 tid 直接要磁力。
+    async function fetchArticleOnDemand(tid, card) {
+      const num = numberFromCard(card);
+      if (num) {
+        for (const v of numberVariants(num).slice(0, 3)) {
+          try {
+            const d = await postJson('/api/v1/articles/search', {
+              page: 1, page_size: 100, number: v, search_mode: 'number',
+            });
+            const items = (d && d.data && d.data.items) || [];
+            if (!items.length) continue;
+            if (tid && !items.some((it) => String(it.tid) === String(tid))) continue;
+            const hit = (tid && items.find((it) => String(it.tid) === String(tid))) || items[0];
+            if (hit && hit.tid != null) {
+              articleMap.set(String(hit.tid), hit);
+              if (hit.number) numberIndex.set(String(hit.number).trim().toUpperCase(), { source: 'article', tid: String(hit.tid) });
+            }
+            return hit;
+          } catch (e) { /* 换下一个写法 */ }
+        }
+      }
+      if (!tid) return null;
+      try {
+        const d = await postJson('/api/v1/articles/magnets', { tids: [Number(tid)] });
+        const list = (d && d.data) || [];
+        const mg = (Array.isArray(list) ? list : []).map(String).find((x) => /^(magnet|ed2k):/i.test(x));
+        if (mg) {
+          return { tid: String(tid), number: num || '', title: cardTitleOf(card), magnet: mg, detail_url: '' };
+        }
+      } catch (e) { /* ignore */ }
+      return null;
     }
 
     // ---------- 番号解析 ----------
@@ -784,12 +849,22 @@
                 btn.textContent = '→ Emby';
               }
 
+              // 缓存没打中就自己去后端补一次, 别把「我没缓存到」丢给用户
+              if (!article && !movie && (tid || cardNumber)) {
+                btn.disabled = true;
+                btn.textContent = '补数据…';
+                btn.classList.add('avdb-emby-busy');
+                try { article = await fetchArticleOnDemand(tid, card); } catch (e) { /* ignore */ }
+                btn.disabled = false;
+                btn.classList.remove('avdb-emby-busy');
+                btn.textContent = '→ Emby';
+              }
+
               if (!article && !movie) {
                 btn.textContent = '无数据';
                 btn.classList.add('avdb-emby-fail');
-                toast((tid ? '没有缓存到文章数据 (tid=' + tid + ')'
-                           : 'javdb 里查不到这个番号 (卡片解析为 ' + (cardNumber || '(空)') + ', 已试 ' + numberVariants(cardNumber).length + ' 种写法)')
-                      + ', 请刷新页面重试; 仍不行就是上游 javdb 没收录', 'err');
+                toast((tid ? '这个 tid 在库里查不到 (tid=' + tid + ')' : '这个番号查不到 (卡片解析为 ' + (cardNumber || '(空)') + ', 已试 ' + numberVariants(cardNumber).length + ' 种写法)')
+                      + ', 已自动补取仍失败; 多半是文章已下架或上游 javdb 没收录', 'err');
                 setTimeout(() => { btn.textContent = '→ Emby'; btn.classList.remove('avdb-emby-fail'); }, 3000);
                 return;
               }
@@ -1174,7 +1249,7 @@
       injectDetailButtons();
     }, 1200);
 
-    console.log('[Emby] AVdb 模式已加载 v1.9.6, import_api=' + importApiBase());
+    console.log('[Emby] AVdb 模式已加载 v1.9.7, import_api=' + importApiBase());
   }
 
   // ============================================================
@@ -1836,7 +1911,7 @@
       if (document.getElementById('ltxe-panel')) return;
       buildPanel();
       injectCardButtons();
-      console.log('[Emby] LTX 模式已加载 v1.9.6, import_api=' + importApiBase());
+      console.log('[Emby] LTX 模式已加载 v1.9.7, import_api=' + importApiBase());
     }
 
     if (document.readyState === 'loading') {
