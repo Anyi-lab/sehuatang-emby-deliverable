@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         AVdb + Jasna-LTX → Emby 一键入库（二合一）
 // @namespace    yg.emby.deliverable
-// @version      1.9.3
+// @version      1.9.4
 // @updateURL    https://gh-proxy.com/https://raw.githubusercontent.com/Anyi-lab/sehuatang-emby-deliverable/main/avdb-ltx-emby-inject.user.js
 // @downloadURL  https://gh-proxy.com/https://raw.githubusercontent.com/Anyi-lab/sehuatang-emby-deliverable/main/avdb-ltx-emby-inject.user.js
 // @description  一份脚本管两个站：AVdb(localhost:8200) 卡片/磁力详情页注入「→ Emby」按钮；Jasna-LTX(ltxlib.dpdns.org) 右下角面板按番号一键入库。AVdb/LTX 单条走 /api/import(带 thread_id+title+thread_url 保住帖子上下文)，批量框走 /api/import/batch，共用 import_api(5081) 的「推115 → 落地 → 刮削 → strm → Emby」链路。不依赖任何站方脚本，不需要网页登录 115。
@@ -218,6 +218,15 @@
     }
     .avdb-emby-btn.avdb-emby-inline:hover { transform:none; filter:brightness(1.1); }
     .avdb-emby-btn.avdb-emby-tail { margin:6px 0 0; display:inline-flex; }
+    /* 详情页磁力卡: 跟在原生「下载资源」后面, 移动端占满一行, >=640px 自动收窄 */
+    .avdb-emby-btn.avdb-emby-detail {
+      position:static; margin:0; width:100%; min-width:0; justify-content:center;
+      padding:6px 10px; border-radius:8px; font-size:12px; line-height:1.35;
+      box-shadow:none; opacity:1; flex:0 0 auto; order:3;
+    }
+    .avdb-emby-btn.avdb-emby-detail:hover { transform:none; filter:brightness(1.08); }
+    @media (min-width:640px) { .avdb-emby-btn.avdb-emby-detail { width:auto; } }
+    @media (max-width:639px) { .avdb-emby-btn.avdb-emby-detail { grid-column:1 / -1; } }
 
     /* ---------- 公共 toast ---------- */
     .avdb-emby-toast {
@@ -668,21 +677,33 @@
       cands.sort((a, b) => b.querySelectorAll('div').length - a.querySelectorAll('div').length);
       return cands[0] || null;
     }
+    // 卡片里已经有一排原生按钮(复制/下载/…)时, 把按钮插进那一排, 别另起一行
+    function actionsRowOf(card) {
+      const btns = [...card.querySelectorAll('button, a')]
+        .filter((b) => !b.classList.contains('avdb-emby-btn') && (b.textContent || '').trim());
+      const last = btns[btns.length - 1];
+      if (last && last.parentElement && last.parentElement !== card && last.parentElement !== card.parentElement) {
+        return last.parentElement;
+      }
+      return null;
+    }
     function mountBtn(card, frame, btn) {
-      const row = badgeRowOf(card);
+      const row = badgeRowOf(card) || actionsRowOf(card);
+      btn.classList.add('avdb-emby-inline');
       if (row) {
-        btn.classList.add('avdb-emby-inline');
         row.appendChild(btn);
         return;
       }
-      btn.classList.add('avdb-emby-inline', 'avdb-emby-tail');
-      (card !== frame ? card : (frame.parentElement || frame)).appendChild(btn);
+      // 找不到按钮行就挂在卡片自己身上, 绝不往父级丢(那会浮到页面底部)
+      card.appendChild(btn);
     }
 
     // ---------- 卡片注入 ----------
     let injecting = false;
     function injectButtons(root) {
       if (injecting) return;
+      // 详情页由 injectDetailButtons 专门处理, 通用卡片注入在这里只会把按钮挂错地方
+      if (isMovieDetail()) { injecting = false; return; }
       injecting = true;
       requestAnimationFrame(() => {
         try {
@@ -890,39 +911,61 @@
         const n = String(c.name || '').toLowerCase().replace(/\s+/g, '');
         if (n && n.length > 4 && text.replace(/\s+/g, '').includes(n)) return c;
       }
+      if (fallbackIndex < 0) return null;
       return candidates.length ? candidates[fallbackIndex % candidates.length] : null;
     }
 
     function magnetCardSelector() { return 'div.rounded-xl.border'; }
 
+    // 新版(20261203+)分区标题: 「资源库资源」/「在线磁链资源」/「评论区资源」; 旧版叫「资源库磁力」
+    const DETAIL_SECTIONS = {
+      lib: ['资源库资源', '资源库磁力'],
+      online: ['在线磁链资源', '在线磁链'],
+      comment: ['评论区资源'],
+    };
+
     function sectionByTitle(titleText) {
-      const secs = [...document.querySelectorAll('section.space-y-3')];
-      return secs.find((s) => (s.textContent || '').trim().startsWith(titleText));
+      const titles = Array.isArray(titleText) ? titleText : [titleText];
+      const secs = [...document.querySelectorAll('section')];
+      return secs.find((s) => {
+        const t = (s.textContent || '').trim();
+        return titles.some((x) => t.startsWith(x) || t.includes(x));
+      }) || null;
     }
 
-    function cardsInSection(sec) {
-      if (!sec) return [];
+    // 「评论区资源」不是 <section>, 只是在线磁链那张卡里的一个 h3 小标题
+    function sectionByHeading(titleText) {
+      const titles = Array.isArray(titleText) ? titleText : [titleText];
+      const h = [...document.querySelectorAll('h3')].find((x) => {
+        const t = (x.textContent || '').trim();
+        return titles.some((n) => t.startsWith(n));
+      });
+      return h ? (h.parentElement || null) : null;
+    }
+
+    function cardsInSection(sec) {      if (!sec) return [];
       return [...sec.querySelectorAll(magnetCardSelector())]
         .filter((c) => {
           const cls = (c.className || '').toString();
-          return cls.includes('bg-muted/20') && cls.includes('p-3');
+          return cls.includes('rounded-xl') && (cls.includes('bg-muted/20') || cls.includes('p-3'));
         })
         .filter((c) => !c.querySelector('.avdb-emby-btn'));
     }
 
+    // 详情页卡片上的原生按钮排(复制 / 下载资源), 按钮必须落在这里
+    function detailActionsRow(card) {
+      return actionsRowOf(card)
+        || card.querySelector('.grid.w-full.grid-cols-2.gap-2')
+        || card.querySelector('div[class*="sm:justify-end"]')
+        || null;
+    }
+
     function makeDetailBtn(card, getMagnet) {
       const btn = document.createElement('button');
-      btn.className = 'avdb-emby-btn';
+      btn.className = 'avdb-emby-btn avdb-emby-detail';
       btn.textContent = '→ Emby';
-      btn.style.position = 'static';
-      btn.style.display = 'inline-flex';
-      const actionsWrap = card.querySelector('.grid.w-full.grid-cols-2.gap-2, div[class*="gap-2"]');
-      if (actionsWrap) {
-        btn.style.marginLeft = '4px';
-        actionsWrap.appendChild(btn);
-      } else {
-        card.appendChild(btn);
-      }
+      const actionsWrap = detailActionsRow(card);
+      (actionsWrap || card).appendChild(btn);
       btn.addEventListener('click', async (ev) => {
         ev.stopPropagation();
         ev.preventDefault();
@@ -1010,17 +1053,25 @@
       const movieId = movieIdFromUrl();
       if (!movieId) return;
 
-      await ensureDetailData(movieId);
+      // 自愈: 把挂在卡片外面的游离按钮清掉(旧版会把按钮 append 到卡片父级, 浮在页面底部)
+      document.querySelectorAll('.avdb-emby-btn').forEach((b) => {
+        if (!b.closest('div.rounded-xl.border')) b.remove();
+      });
 
+      await ensureDetailData(movieId);
       const btnInCard = (card) => !!card.querySelector('.avdb-emby-btn');
 
-      const libSec = sectionByTitle('资源库磁力');
+      // ---- 资源库资源(旧版叫「资源库磁力」) ----
+      const libSec = sectionByTitle(DETAIL_SECTIONS.lib);
       if (libSec) {
         const cards = cardsInSection(libSec);
         cards.forEach((card, i) => {
           if (btnInCard(card)) return;
           makeDetailBtn(card, async () => {
-            const art = (await ensureDetailData(movieId)).articles[i];
+            const st2 = await ensureDetailData(movieId);
+            const arts = st2.articles || [];
+            let art = arts.find((a) => a && titleLooksSame(card.textContent || '', a.title || a.number || ''));
+            if (!art && arts.length === cards.length) art = arts[i];
             const magnet = art && art.magnet;
             if (!art || !magnet) return null;
             return { source: 'article', magnet, tid: art.tid, title: art.title || art.number || '', url: art.detail_url };
@@ -1028,14 +1079,32 @@
         });
       }
 
-      const onlSec = sectionByTitle('在线磁链');
+      // ---- 在线磁链资源 ----
+      const onlSec = sectionByTitle(DETAIL_SECTIONS.online);
       if (onlSec) {
         const cards = cardsInSection(onlSec);
         cards.forEach((card, i) => {
           if (btnInCard(card)) return;
           makeDetailBtn(card, async () => {
             const st2 = await ensureDetailData(movieId);
-            const cand = matchOnlineMagnetByCard(card, onlineMagnetCandidates(st2), i);
+            const cands = onlineMagnetCandidates(st2);
+            // 条数对不上就别硬按序号套, 宁可不推也不推错
+            const cand = matchOnlineMagnetByCard(card, cands, cards.length === cands.length ? i : -1);
+            if (!cand) return null;
+            return { source: 'javdb', magnet: cand.href, tid: null, title: cand.name || st2.number || '', url: null };
+          });
+        });
+      }
+
+      // ---- 评论区资源(番号已验证的那批) ----
+      const cmtSec = sectionByHeading(DETAIL_SECTIONS.comment);
+      if (cmtSec) {
+        const cards = cardsInSection(cmtSec);
+        cards.forEach((card) => {
+          if (btnInCard(card)) return;
+          makeDetailBtn(card, async () => {
+            const st2 = await ensureDetailData(movieId);
+            const cand = matchOnlineMagnetByCard(card, onlineMagnetCandidates(st2), -1);
             if (!cand) return null;
             return { source: 'javdb', magnet: cand.href, tid: null, title: cand.name || st2.number || '', url: null };
           });
