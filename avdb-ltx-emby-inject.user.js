@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         AVdb + Jasna-LTX → Emby 一键入库（二合一）
 // @namespace    yg.emby.deliverable
-// @version      1.9.4
+// @version      1.9.5
 // @updateURL    https://gh-proxy.com/https://raw.githubusercontent.com/Anyi-lab/sehuatang-emby-deliverable/main/avdb-ltx-emby-inject.user.js
 // @downloadURL  https://gh-proxy.com/https://raw.githubusercontent.com/Anyi-lab/sehuatang-emby-deliverable/main/avdb-ltx-emby-inject.user.js
 // @description  一份脚本管两个站：AVdb(localhost:8200) 卡片/磁力详情页注入「→ Emby」按钮；Jasna-LTX(ltxlib.dpdns.org) 右下角面板按番号一键入库。AVdb/LTX 单条走 /api/import(带 thread_id+title+thread_url 保住帖子上下文)，批量框走 /api/import/batch，共用 import_api(5081) 的「推115 → 落地 → 刮削 → strm → Emby」链路。不依赖任何站方脚本，不需要网页登录 115。
@@ -418,7 +418,8 @@
 
     // ---------- 工具 ----------
     function tidFromUrl(src) {
-      const m = (src || '').match(/\/articles\/(\d+)\/image/);
+      // 封面路径有 /image 也有 /cover 两种, 只认 /image 会漏掉部分卡片
+      const m = (src || '').match(/\/articles\/(\d+)\/(?:image|images|cover|javdb-gallery)/);
       return m ? m[1] : null;
     }
     function getJwtToken() {
@@ -525,7 +526,7 @@
           if (t) return t;
         }
       }
-      const m = String(card.innerHTML || '').match(/\/articles\/(\d+)\/(?:image|images|javdb-gallery)/);
+      const m = String(card.innerHTML || '').match(/\/articles\/(\d+)\/(?:image|images|cover|javdb-gallery)/);
       return m ? m[1] : null;
     }
 
@@ -670,6 +671,8 @@
         if (!/(^|\s)text-xs(\s|$)/.test(c)) continue;
         if (d.querySelector('img') || d.querySelector('[data-image-frame]')) continue;
         if (d.querySelector('.avdb-emby-btn')) continue;
+        // 真徽章行里没有可点的东西; 有按钮/链接的是操作行, 不能当徽章行(否则按钮会飘到"3747 MB 未下载"那一排的右边)
+        if (d.querySelector('button, a, input, select')) continue;
         const t = (d.textContent || '').trim();
         if (!t || t.length > 80) continue;
         cands.push(d);
@@ -687,11 +690,29 @@
       }
       return null;
     }
+    // 按行的实际布局决定按钮怎么占位: 两列按钮行扩展成三列一字排开, 太窄就另起一行铺满
+    function fitInto(row, btn) {
+      const cs = getComputedStyle(row);
+      if (cs.display.includes('grid')) {
+        const cols = cs.gridTemplateColumns.split(' ').filter(Boolean).length;
+        if (cols <= 2 && row.clientWidth >= 210) {
+          row.style.gridTemplateColumns = 'repeat(3, minmax(0, 1fr))';
+          btn.style.gridColumn = 'auto';
+        } else {
+          btn.style.gridColumn = '1 / -1';
+        }
+        btn.style.width = '100%';
+      } else {
+        btn.style.width = 'auto';
+      }
+    }
     function mountBtn(card, frame, btn) {
-      const row = badgeRowOf(card) || actionsRowOf(card);
+      // 先认原生按钮行(复制/下载), 再退到徽章行: 反了就会挂到元数据行上, 右对齐飘在按钮行上方
+      const row = actionsRowOf(card) || badgeRowOf(card);
       btn.classList.add('avdb-emby-inline');
       if (row) {
         row.appendChild(btn);
+        fitInto(row, btn);
         return;
       }
       // 找不到按钮行就挂在卡片自己身上, 绝不往父级丢(那会浮到页面底部)
@@ -1135,7 +1156,7 @@
       injectDetailButtons();
     }, 1200);
 
-    console.log('[Emby] AVdb 模式已加载 v1.9.3, import_api=' + importApiBase());
+    console.log('[Emby] AVdb 模式已加载 v1.9.5, import_api=' + importApiBase());
   }
 
   // ============================================================
@@ -1797,7 +1818,7 @@
       if (document.getElementById('ltxe-panel')) return;
       buildPanel();
       injectCardButtons();
-      console.log('[Emby] LTX 模式已加载 v1.9.3, import_api=' + importApiBase());
+      console.log('[Emby] LTX 模式已加载 v1.9.5, import_api=' + importApiBase());
     }
 
     if (document.readyState === 'loading') {
