@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         AVdb + Jasna-LTX → Emby 一键入库（二合一）
 // @namespace    yg.emby.deliverable
-// @version      1.9.2
+// @version      1.9.3
 // @updateURL    https://gh-proxy.com/https://raw.githubusercontent.com/Anyi-lab/sehuatang-emby-deliverable/main/avdb-ltx-emby-inject.user.js
 // @downloadURL  https://gh-proxy.com/https://raw.githubusercontent.com/Anyi-lab/sehuatang-emby-deliverable/main/avdb-ltx-emby-inject.user.js
 // @description  一份脚本管两个站：AVdb(localhost:8200) 卡片/磁力详情页注入「→ Emby」按钮；Jasna-LTX(ltxlib.dpdns.org) 右下角面板按番号一键入库。AVdb/LTX 单条走 /api/import(带 thread_id+title+thread_url 保住帖子上下文)，批量框走 /api/import/batch，共用 import_api(5081) 的「推115 → 落地 → 刮削 → strm → Emby」链路。不依赖任何站方脚本，不需要网页登录 115。
@@ -1066,7 +1066,7 @@
       injectDetailButtons();
     }, 1200);
 
-    console.log('[Emby] AVdb 模式已加载 v1.9.2, import_api=' + importApiBase());
+    console.log('[Emby] AVdb 模式已加载 v1.9.3, import_api=' + importApiBase());
   }
 
   // ============================================================
@@ -1678,8 +1678,8 @@
       }, 400);
     }
 
-    // 找「添加到下载」那个整宽按钮当锚点: 它一定在卡片竖排按钮堆里,
-    // 横排的小图标行(下载数/已下载)不是我们要的地方。
+    // 找「添加到下载」那个整宽按钮当锚点: 它只出现在列表卡片里。
+    // 找不到就返回 null —— 详情页没有这个按钮, 绝不能退回把按钮插到页面中间。
     function findDownloadAnchor(el) {
       if (/^添加到下载/.test((el.textContent || '').trim())) return el;
       let p = el.parentElement;
@@ -1689,7 +1689,16 @@
           if (/^添加到下载/.test((x.textContent || '').trim())) return x;
         }
       }
-      return el;
+      return null;
+    }
+
+    // 锚点附近(6 层内)要有封面图才算"卡片"; 详情页的简介/标签区没有封面, 借此排除
+    function nearCover(el) {
+      let p = el;
+      for (let i = 0; i < 6 && p; i++, p = p.parentElement) {
+        if (p.querySelector && p.querySelector('img')) return true;
+      }
+      return false;
     }
 
     function injectCardButtons() {
@@ -1707,6 +1716,7 @@
 
         const anchor = findDownloadAnchor(el);
         if (!anchor || !anchor.parentElement) continue;
+        if (!nearCover(anchor)) continue;
         // 锚点后面已经有我们的按钮就不再加
         const next = anchor.nextElementSibling;
         if (next && next.classList && next.classList.contains(CARD_BTN_CLS)) continue;
@@ -1718,7 +1728,7 @@
       if (document.getElementById('ltxe-panel')) return;
       buildPanel();
       injectCardButtons();
-      console.log('[Emby] LTX 模式已加载 v1.9.2, import_api=' + importApiBase());
+      console.log('[Emby] LTX 模式已加载 v1.9.3, import_api=' + importApiBase());
     }
 
     if (document.readyState === 'loading') {
