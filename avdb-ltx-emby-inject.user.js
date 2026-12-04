@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         AVdb + Jasna-LTX → Emby 一键入库（二合一）
 // @namespace    yg.emby.deliverable
-// @version      1.9.5
+// @version      1.9.6
 // @updateURL    https://gh-proxy.com/https://raw.githubusercontent.com/Anyi-lab/sehuatang-emby-deliverable/main/avdb-ltx-emby-inject.user.js
 // @downloadURL  https://gh-proxy.com/https://raw.githubusercontent.com/Anyi-lab/sehuatang-emby-deliverable/main/avdb-ltx-emby-inject.user.js
 // @description  一份脚本管两个站：AVdb(localhost:8200) 卡片/磁力详情页注入「→ Emby」按钮；Jasna-LTX(ltxlib.dpdns.org) 右下角面板按番号一键入库。AVdb/LTX 单条走 /api/import(带 thread_id+title+thread_url 保住帖子上下文)，批量框走 /api/import/batch，共用 import_api(5081) 的「推115 → 落地 → 刮削 → strm → Emby」链路。不依赖任何站方脚本，不需要网页登录 115。
@@ -208,15 +208,20 @@
     }
     .avdb-emby-btn:hover { opacity:1; transform:translateY(-1px); }
     .avdb-emby-btn:disabled { opacity:.5; cursor:wait; }
-    .avdb-emby-btn.avdb-emby-ok { background:linear-gradient(135deg,#22c55e,#16a34a); }
-    .avdb-emby-btn.avdb-emby-busy { background:linear-gradient(135deg,#f59e0b,#d97706); }
-    .avdb-emby-btn.avdb-emby-fail { background:linear-gradient(135deg,#ef4444,#dc2626); }
+    /* 卡片里跟原生「复制/下载」并排: 先按原生按钮的尺寸和淡绿配色对齐, 状态色规则放在后面才压得住 */
     .avdb-emby-btn.avdb-emby-inline {
-      position:static; margin-left:auto; padding:3px 8px; border-radius:6px;
-      font-size:11px; box-shadow:none; opacity:1; flex:0 0 auto;
-      align-self:center; white-space:nowrap; line-height:1.35;
+      position:static; margin:0; padding:0 10px; height:32px; min-width:0; max-width:100%;
+      border-radius:8px; font-size:12px; font-weight:600; box-shadow:none; opacity:1;
+      display:inline-flex; align-items:center; justify-content:center;
+      white-space:nowrap; overflow:hidden; text-overflow:ellipsis; line-height:1;
+      color:#047857; background:rgba(5,150,105,.14); border:1px solid rgba(5,150,105,.35);
     }
-    .avdb-emby-btn.avdb-emby-inline:hover { transform:none; filter:brightness(1.1); }
+    .avdb-emby-btn.avdb-emby-inline:hover {
+      transform:none; color:#065f46; background:rgba(5,150,105,.22); border-color:rgba(5,150,105,.5);
+    }
+    .avdb-emby-btn.avdb-emby-ok { background:linear-gradient(135deg,#22c55e,#16a34a); color:#fff; border-color:transparent; }
+    .avdb-emby-btn.avdb-emby-busy { background:linear-gradient(135deg,#f59e0b,#d97706); color:#fff; border-color:transparent; }
+    .avdb-emby-btn.avdb-emby-fail { background:linear-gradient(135deg,#ef4444,#dc2626); color:#fff; border-color:transparent; }
     .avdb-emby-btn.avdb-emby-tail { margin:6px 0 0; display:inline-flex; }
     /* 详情页磁力卡: 跟在原生「下载资源」后面, 移动端占满一行, >=640px 自动收窄 */
     .avdb-emby-btn.avdb-emby-detail {
@@ -690,21 +695,34 @@
       }
       return null;
     }
-    // 按行的实际布局决定按钮怎么占位: 两列按钮行扩展成三列一字排开, 太窄就另起一行铺满
+    // 按钮行有多宽就怎么排: 够宽(>=270px, 三格各约 >=88px) 才和复制/下载并成三列; 不够就独占一行铺满.
+    // 只量一次会在切列数/改窗口后失真(6 列卡片里按钮会被裁掉), 所以挂 ResizeObserver 跟着行宽重排.
+    const FIT_WATCH = new WeakMap();
     function fitInto(row, btn) {
-      const cs = getComputedStyle(row);
-      if (cs.display.includes('grid')) {
-        const cols = cs.gridTemplateColumns.split(' ').filter(Boolean).length;
-        if (cols <= 2 && row.clientWidth >= 210) {
+      if (FIT_WATCH.has(row)) return;
+      const apply = () => {
+        if (!btn.isConnected) return;
+        const cs = getComputedStyle(row);
+        if (!cs.display.includes('grid')) {
+          btn.style.gridColumn = '';
+          btn.style.width = 'auto';
+          return;
+        }
+        if (row.clientWidth >= 270) {
           row.style.gridTemplateColumns = 'repeat(3, minmax(0, 1fr))';
           btn.style.gridColumn = 'auto';
         } else {
+          row.style.gridTemplateColumns = '';
           btn.style.gridColumn = '1 / -1';
         }
         btn.style.width = '100%';
-      } else {
-        btn.style.width = 'auto';
-      }
+      };
+      apply();
+      try {
+        const ro = new ResizeObserver(apply);
+        ro.observe(row);
+        FIT_WATCH.set(row, ro);
+      } catch (e) { /* 老浏览器无 RO 就按首次结果留着 */ }
     }
     function mountBtn(card, frame, btn) {
       // 先认原生按钮行(复制/下载), 再退到徽章行: 反了就会挂到元数据行上, 右对齐飘在按钮行上方
@@ -1156,7 +1174,7 @@
       injectDetailButtons();
     }, 1200);
 
-    console.log('[Emby] AVdb 模式已加载 v1.9.5, import_api=' + importApiBase());
+    console.log('[Emby] AVdb 模式已加载 v1.9.6, import_api=' + importApiBase());
   }
 
   // ============================================================
@@ -1818,7 +1836,7 @@
       if (document.getElementById('ltxe-panel')) return;
       buildPanel();
       injectCardButtons();
-      console.log('[Emby] LTX 模式已加载 v1.9.5, import_api=' + importApiBase());
+      console.log('[Emby] LTX 模式已加载 v1.9.6, import_api=' + importApiBase());
     }
 
     if (document.readyState === 'loading') {
