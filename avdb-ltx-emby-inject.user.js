@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         AVdb + Jasna-LTX → Emby 一键入库（二合一）
 // @namespace    yg.emby.deliverable
-// @version      1.9.7
+// @version      1.9.8
 // @updateURL    https://gh-proxy.com/https://raw.githubusercontent.com/Anyi-lab/sehuatang-emby-deliverable/main/avdb-ltx-emby-inject.user.js
 // @downloadURL  https://gh-proxy.com/https://raw.githubusercontent.com/Anyi-lab/sehuatang-emby-deliverable/main/avdb-ltx-emby-inject.user.js
 // @description  一份脚本管两个站：AVdb(localhost:8200) 卡片/磁力详情页注入「→ Emby」按钮；Jasna-LTX(ltxlib.dpdns.org) 右下角面板按番号一键入库。AVdb/LTX 单条走 /api/import(带 thread_id+title+thread_url 保住帖子上下文)，批量框走 /api/import/batch，共用 import_api(5081) 的「推115 → 落地 → 刮削 → strm → Emby」链路。不依赖任何站方脚本，不需要网页登录 115。
@@ -1249,7 +1249,7 @@
       injectDetailButtons();
     }, 1200);
 
-    console.log('[Emby] AVdb 模式已加载 v1.9.7, import_api=' + importApiBase());
+    console.log('[Emby] AVdb 模式已加载 v1.9.8, import_api=' + importApiBase());
   }
 
   // ============================================================
@@ -1290,21 +1290,25 @@
       const code = normCode(raw.code || raw.number || raw.id);
       if (!code) return false;
 
-      const links = toLinkArray(raw.links);
+      const links = toLinkArray(raw.links).concat(toLinkArray(raw.resources));
       const pending = toLinkArray(raw.pending_links || raw.pendingLinks);
-      // 单值字段也收: 快照里有 link: "ed2k://..." 这种写法
+      // 单值字段也收: 站点 SSR 快照里 link 可能是空串, 等 /api/resources/claim 再回填
       for (const k of ['link', 'magnet', 'magnet_url', 'ed2k']) {
         if (typeof raw[k] === 'string' && raw[k]) links.push(raw[k]);
       }
-      if (!links.length && !pending.length) return false;
 
       const prev = itemMap.get(code) || {};
+      // 新站(2026-12)的 SSR 首屏不再带链接, link 为空串; 必须保留条目,
+      // 链接等页面调用 /api/resources/claim 时再补进来。
+      // 新数据带了链接就用新链接(替掉旧的); 没带(SSR 的 link:'')则保留之前 claim 到的
+      const mergedLinks = links.length ? [...new Set(links)] : [...(prev.links || [])];
+      const mergedPending = pending.length ? [...new Set(pending)] : [...(prev.pendingLinks || [])];
       itemMap.set(code, {
         code,
         title: raw.title || prev.title || '',
         titleZh: raw.title_zh || raw.titleZh || prev.titleZh || '',
-        links,
-        pendingLinks: pending,
+        links: mergedLinks,
+        pendingLinks: mergedPending,
         url: raw.url || prev.url || '',
         cover: raw.cover || prev.cover || '',
       });
@@ -1321,6 +1325,7 @@
       let arr = null;
       if (Array.isArray(body)) arr = body;
       else if (Array.isArray(body.items)) arr = body.items;
+      else if (body.firstPage && Array.isArray(body.firstPage.items)) arr = body.firstPage.items;
       else if (body.data && Array.isArray(body.data.items)) arr = body.data.items;
       else if (body.data && Array.isArray(body.data)) arr = body.data;
       if (!arr || !arr.length) return 0;
@@ -1355,12 +1360,10 @@
       if (Array.isArray(v)) {
         return v.length > 0 && v[0] && typeof v[0] === 'object' && 'code' in v[0];
       }
-      if (Array.isArray(v.items)) {
-        return v.items.length > 0 && v.items[0] && typeof v.items[0] === 'object' && 'code' in v.items[0];
-      }
-      if (v.data && Array.isArray(v.data.items)) {
-        return v.data.items.length > 0 && v.data.items[0] && typeof v.data.items[0] === 'object' && 'code' in v.data.items[0];
-      }
+      const arr = Array.isArray(v.items) ? v.items
+        : (v.firstPage && Array.isArray(v.firstPage.items)) ? v.firstPage.items
+        : (v.data && Array.isArray(v.data.items)) ? v.data.items : null;
+      if (arr) return arr.length > 0 && arr[0] && typeof arr[0] === 'object' && 'code' in arr[0];
       return false;
     }
 
@@ -1368,9 +1371,37 @@
       if (!v || typeof v !== 'object') return null;
       if (Array.isArray(v)) return v[0] || null;
       if (Array.isArray(v.items)) return v.items[0] || null;
+      if (v.firstPage && Array.isArray(v.firstPage.items)) return v.firstPage.items[0] || null;
       if (v.data && Array.isArray(v.data.items)) return v.data.items[0] || null;
       if (v.data && Array.isArray(v.data)) return v.data[0] || null;
       return null;
+    }
+
+    // 新站把链接拆成了按需领取: POST /api/resources/claim 返回
+    // { results: [{ code, link, ... }] } (可能还带 resourceId/size)。
+    // 页面上点原生「复制 ed2k/磁力」时会走这里, 在 JSON.parse 层截下来补到 itemMap。
+    function ingestClaimResults(v) {
+      if (!v || typeof v !== 'object') return 0;
+      const results = Array.isArray(v.results) ? v.results : null;
+      if (!results) return 0;
+      let n = 0;
+      for (const r of results) {
+        if (!r || typeof r !== 'object') continue;
+        const code = normCode(r.code || r.number);
+        const link = typeof r.link === 'string' ? r.link : (typeof r.url === 'string' ? r.url : '');
+        if (!code || !link) continue;
+        let it = itemMap.get(code);
+        if (!it) {
+          it = { code, title: r.title || '', titleZh: r.title_zh || '', links: [], pendingLinks: [], url: r.url || '', cover: r.cover || '' };
+          itemMap.set(code, it);
+        }
+        if (!Array.isArray(it.links)) it.links = [];
+        if (!it.links.includes(link)) it.links.push(link);
+        if (typeof r.size === 'number' && r.size > 0) it.size = r.size;
+        n++;
+      }
+      if (n) scheduleRender();
+      return n;
     }
 
     // 统一入口: 先直接吃(同 world 通常可读);
@@ -1378,6 +1409,9 @@
     // 绝不能触发回传, 否则 postMessage -> JSON.parse -> 再进来 会形成回环刷屏。
     function handlePayload(v) {
       try {
+        let claimed = 0;
+        try { claimed = ingestClaimResults(v) || 0; } catch (e) { /* ignore */ }
+        if (claimed) updateStat();
         if (!looksLikeItems(v)) return;
         capStat.hits++;
         let n = 0;
@@ -1625,7 +1659,7 @@
         const btn = document.createElement('button');
         btn.className = 'ltxe-btn' + (sent ? ' ok' : '');
         btn.textContent = sent ? '已提交' : '→ Emby';
-        btn.disabled = !link || sent;
+        btn.disabled = sent;
         btn.addEventListener('click', (ev) => { ev.stopPropagation(); doImport(it, btn); });
 
         row.append(code, tag, title, btn);
@@ -1700,9 +1734,56 @@
       });
     }
 
+    // 2026-12 新站: SSR 首屏条目 link 为空, 点原生「复制 ed2k/磁力」时页面才调
+    // POST /api/resources/claim 领链接(JSON.parse 钩子会截到 results[].link)。
+    // 所以脚本点 Emby 时若还没链接, 就帮助触发一次同卡片的原生复制按钮等结果。
+    function findNativeCopyButton(btn, code) {
+      const isCopy = (x) => x && x !== btn && /^复制\s*(ed2k|磁力|链接)/i.test((x.textContent || '').trim());
+      // 面板里的按钮不能向上爬到整页去找复制按钮(会抓到第一张卡的), 只用下面的按番号匹配
+      const inPanel = btn && btn.closest && btn.closest('#ltxe-panel');
+      if (btn && !inPanel) {
+        let p = btn.parentElement;
+        for (let i = 0; i < 7 && p; i++, p = p.parentElement) {
+          if (p === document.body || p === document.documentElement || (p.id === 'ltxe-panel')) break;
+          const bs = p.querySelectorAll('button, [role="button"]');
+          for (const x of bs) if (isCopy(x)) return x;
+        }
+      }
+      if (code) {
+        const cards = document.querySelectorAll('.ssr-card, article, [data-slot="card"]');
+        for (const c of cards) {
+          if (!(c.textContent || '').includes(code)) continue;
+          const bs = c.querySelectorAll('button, [role="button"]');
+          for (const x of bs) if (isCopy(x)) return x;
+        }
+      }
+      return null;
+    }
+
+    async function ensureLinkForItem(item, btn) {
+      let link = pickLink(item);
+      if (link) return link;
+      const copyBtn = findNativeCopyButton(btn, item.code);
+      if (!copyBtn) return '';
+      try { copyBtn.click(); } catch (e) { return ''; }
+      for (let i = 0; i < 50; i++) {
+        await new Promise((r) => setTimeout(r, 200));
+        const cur = itemMap.get(item.code) || item;
+        link = pickLink(cur);
+        if (link) return link;
+      }
+      return '';
+    }
+
     async function doImport(item, btn) {
-      const link = pickLink(item);
-      if (!link) { toast(item.code + ' 没有 ed2k/磁力链接', 'warn'); return; }
+      let link = pickLink(item);
+      if (!link) {
+        if (btn) { btn.disabled = true; btn.classList.add('busy'); btn.textContent = '取链接…'; }
+        toast(item.code + ' 正在向站点领取链接…', 'ok');
+        link = await ensureLinkForItem(item, btn);
+        if (btn) { btn.disabled = false; btn.classList.remove('busy'); btn.textContent = '→ Emby'; }
+      }
+      if (!link) { toast(item.code + ' 站点没有返回 ed2k/磁力链接（可能无资源或领取配额用完）', 'warn'); return; }
       const h = hashOf(item.code, link);
 
       // 先确认再动手
@@ -1911,7 +1992,7 @@
       if (document.getElementById('ltxe-panel')) return;
       buildPanel();
       injectCardButtons();
-      console.log('[Emby] LTX 模式已加载 v1.9.7, import_api=' + importApiBase());
+      console.log('[Emby] LTX 模式已加载 v1.9.8, import_api=' + importApiBase());
     }
 
     if (document.readyState === 'loading') {
